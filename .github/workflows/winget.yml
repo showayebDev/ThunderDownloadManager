@@ -1,0 +1,58 @@
+name: Publish to WinGet
+
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag to publish (leave empty for latest published release, e.g. v2.0.2)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  publish-winget:
+    name: Submit Update to winget-pkgs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify WINGET_TOKEN secret is configured
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if [ -z "$WINGET_TOKEN" ]; then
+            echo "::error::Missing WINGET_TOKEN secret. Create a Classic GitHub PAT with 'public_repo' and 'workflow' scopes and add it under Settings -> Secrets and variables -> Actions -> WINGET_TOKEN."
+            exit 1
+          fi
+
+      - name: Resolve release tag
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          elif [ -n "$EVENT_TAG" ]; then
+            TAG="$EVENT_TAG"
+          else
+            TAG=$(gh api "repos/${{ github.repository }}/releases/latest" --jq '.tag_name')
+          fi
+          if [ -z "$TAG" ] || [ "$TAG" = "null" ]; then
+            echo "::error::Could not resolve a published release tag."
+            exit 1
+          fi
+          echo "Resolved release tag: $TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Publish to WinGet via WinGet Releaser
+        uses: vedantmgoyal9/winget-releaser@main
+        with:
+          identifier: showayebDev.ThunderDownloadManager
+          installers-regex: 'ThunderDM-v.*-windows-Universal\.exe$'
+          release-tag: ${{ steps.resolve.outputs.tag }}
+          token: ${{ secrets.WINGET_TOKEN }}
